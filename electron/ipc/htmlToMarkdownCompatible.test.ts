@@ -292,3 +292,13 @@ describe('convertHtmlToMarkdownCompatible presentation MathML', () => {
     expect(result).toEqual({ content: 'Value x', warnings: ['math_degraded'] });
   });
 });
+
+it('keeps a captioned code listing fenced and indented between paragraphs', () => {
+  const code = 'fn main() {\n    let name = "Ferris";\n    println!("{name}");\n}';
+  const result = convertHtmlToMarkdownCompatible(
+    '<p>Before</p><figure><pre><code>' + code + '</code></pre>' +
+    '<figcaption>Listing 1</figcaption></figure><p>After</p>',
+    { pageImport: true }
+  );
+  expect(result.content).toBe(['Before', '```\n' + code + '\n```', 'Listing 1', 'After'].join('\n\n'));
+});

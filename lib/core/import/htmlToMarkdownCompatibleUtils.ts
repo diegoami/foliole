@@ -22,6 +22,8 @@ export const BLOCK_TAGS = new Set([
   'aside',
   'blockquote',
   'div',
+  'figure',
+  'figcaption',
   'footer',
   'h1',
   'h2',
