@@ -156,3 +156,24 @@ it('streams a large file instead of holding the whole body, with or without a ra
     expect(total).toBe(expected);
   }
 });
+
+it('serves a complete SVG diagram beyond the signature prefix and supports ranges', async () => {
+  const drawing = '<rect width="1" height="1"/>'.repeat(12);
+  const bytes = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${drawing}</svg>`);
+  const storageKey = buildCanonicalAttachmentStorageKey(createHash('sha256').update(bytes).digest('hex'), 'image/svg+xml')!;
+  await fs.writeFile(resolveAttachmentStorageKeyPath(tempRoot, storageKey), bytes);
+  const url = buildAttachmentAssetUrl(storageKey);
+  const response = await request(url);
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+  const range = await request(url, 'bytes=125-138');
+  expect(range.status).toBe(206);
+  expect(Buffer.from(await range.arrayBuffer())).toEqual(bytes.subarray(125, 139));
+});
+
+it('rejects a stored SVG that needs sanitization even when requesting only the first bytes', async () => {
+  const bytes = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><title>${'a'.repeat(150)}</title><foreignObject/></svg>`);
+  const storageKey = buildCanonicalAttachmentStorageKey(createHash('sha256').update(bytes).digest('hex'), 'image/svg+xml')!;
+  await fs.writeFile(resolveAttachmentStorageKeyPath(tempRoot, storageKey), bytes);
+  expect((await request(buildAttachmentAssetUrl(storageKey), 'bytes=0-8')).status).toBe(404);
+});

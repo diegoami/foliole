@@ -9,6 +9,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { buildCanonicalAttachmentStorageKey } from '../../lib/platform/attachmentResource.js';
+import { MAX_SVG_ATTACHMENT_BYTES } from '../../lib/platform/svgSanitizer.js';
 
 import { buildAttachmentAssetUrl } from './attachmentAssetUrl.js';
 import { clearAttachmentLibraryPathSnapshot, publishAttachmentLibraryPathSnapshot } from './attachmentLibraryPathSnapshot.js';
@@ -140,4 +141,17 @@ it('verifies a large PDF by streaming the hash, never reading the file whole', a
   expect(handleRead).not.toHaveBeenCalled();
   await fs.writeFile(filePath, Buffer.concat([bytes.subarray(0, bytes.length - 1), Buffer.from('b')]));
   expect(await resolveAttachmentFile(key, tempRoot)).toEqual({ status: 'missing_file', mimeType: 'application/pdf' });
+});
+
+it('rejects an oversized SVG before reading it', async () => {
+  const key = `${'a'.repeat(64)}.svg`;
+  const file = resolveAttachmentStorageKeyPath(tempRoot, key);
+  await fs.writeFile(file, '');
+  await fs.truncate(file, MAX_SVG_ATTACHMENT_BYTES + 1);
+  publishAttachmentLibraryPathSnapshot({ assetsDir: tempRoot, libraryScope: 'library-1' });
+  const read = vi.spyOn(fsSync, 'readSync');
+  try {
+    expect(resolveAttachmentFileForSync(key).status).toBe('missing_file');
+    expect(read).not.toHaveBeenCalled();
+  } finally { clearAttachmentLibraryPathSnapshot(); }
 });

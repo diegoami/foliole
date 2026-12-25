@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { classifyAttachmentBytes } from '../../lib/platform/attachmentByteClassification.js';
 import { parseCanonicalAttachmentStorageKey } from '../../lib/platform/attachmentResource.js';
 import type { NativeAttachmentResourceResolution } from '../../lib/platform/nativeUtilityContract.js';
+import { MAX_SVG_ATTACHMENT_BYTES } from '../../lib/platform/svgSanitizer.js';
 
 import { buildAttachmentAssetUrl } from './attachmentAssetUrl.js';
 import { readAttachmentLibraryPathSnapshot } from './attachmentLibraryPathSnapshot.js';
@@ -33,7 +34,20 @@ export function resolveAttachmentStoragePath(
   return resolveAttachmentStorageKeyPath(assetsDir, buildAttachmentStorageFileName(contentHash, mimeType));
 }
 
-/** Resolves a send-only path without loading the attachment into memory. */
+// Only SVG needs the complete document for classification. Bound the read even if the file grows.
+function matchesStoredType(descriptor: number, size: number, mimeType: string) {
+  const svg = mimeType === 'image/svg+xml';
+  if (svg && size > MAX_SVG_ATTACHMENT_BYTES) return false;
+  const bytes = Buffer.alloc(svg ? size : Math.min(size, 128));
+  let offset = 0;
+  while (offset < bytes.length) {
+    const count = fs.readSync(descriptor, bytes, offset, bytes.length - offset, offset);
+    if (!count) return false;
+    offset += count;
+  }
+  return classifyAttachmentBytes(bytes) === mimeType;
+}
+
 export function resolveAttachmentFileForSync(storageKey: string) {
   const snapshot = readAttachmentLibraryPathSnapshot();
   const parsed = parseCanonicalAttachmentStorageKey(storageKey);
@@ -46,9 +60,7 @@ export function resolveAttachmentFileForSync(storageKey: string) {
     try {
       const stat = fs.fstatSync(descriptor);
       if (!stat.isFile()) return { status: 'missing_file' as const };
-      const prefix = Buffer.alloc(128);
-      const count = fs.readSync(descriptor, prefix, 0, prefix.length, 0);
-      if (classifyAttachmentBytes(prefix.subarray(0, count)) !== parsed.mimeType) {
+      if (!matchesStoredType(descriptor, stat.size, parsed.mimeType)) {
         return { status: 'missing_file' as const };
       }
       return { status: 'ready' as const, filePath, mimeType: parsed.mimeType,
