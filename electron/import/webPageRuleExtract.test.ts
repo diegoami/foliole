@@ -91,3 +91,16 @@ it('reads a page written without html or body tags, and takes an empty one as no
   }
   expect(extract(null, '')).toEqual({ kind: 'no-article' });
 });
+
+it('omits mdBook help and both chapter navigation bars while keeping chapter links', () => {
+  const page = `<html><body>
+    <div id="mdbook-help-container"><h2>Keyboard shortcuts</h2><p>Press Esc to hide this help</p></div>
+    <div id="mdbook-body-container"><main><h1>Ownership</h1>
+    <p>${TEXT.repeat(8)} <a href="/reference">Reference</a></p></main>
+    <nav class="nav-wrapper"><a href="/next">Next chapter</a></nav>
+    <nav class="nav-wide-wrapper"><a href="/next">Next chapter</a></nav></div></body></html>`;
+  const { html } = article(null, page);
+  expect(html).toContain('Reference');
+  expect(html).not.toContain('Keyboard shortcuts');
+  expect(html).not.toContain('Next chapter');
+});
