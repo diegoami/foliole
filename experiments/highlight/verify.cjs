@@ -9,11 +9,14 @@ const phrase = 'All programs have to manage the way they use a computer’s memo
 const port = '18764';
 const url = 'http://127.0.0.1:' + port;
 console.log(dir);
-function inspect() {
+function readState() {
   const query =
     'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("select body from workspace").fetchone()[0].decode())';
   const state = JSON.parse(execFileSync('python3', ['-c', query, file])).state;
-  const nodes = Object.values(state.nodesById);
+  return state;
+}
+function inspect() {
+  const nodes = Object.values(readState().nodesById);
   const parent = nodes.find((n) => n.title === '4.1-what-is-ownership');
   assert.equal(nodes.filter((n) => /^4\.[123]-/.test(n.title)).length, 3);
   const children = nodes.filter(
@@ -22,7 +25,7 @@ function inspect() {
   );
   return children;
 }
-async function highlight(p, editor) {
+async function select(p, editor, selection, command) {
   const coords = await editor.evaluate((e, text) => {
     const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
     while (w.nextNode()) {
@@ -34,20 +37,20 @@ async function highlight(p, editor) {
       range.setEnd(node, i + text.length);
       return Array.from(range.getClientRects(), (r) => [r.x + 1, r.y + r.height / 2, r.right - 1]);
     }
-  }, phrase);
+  }, selection);
   await p.mouse.move(coords[0][0], coords[0][1]);
   await p.mouse.down();
   await p.mouse.move(coords.at(-1)[2], coords.at(-1)[1], { steps: 12 });
   await p.mouse.up();
-  assert.equal(await p.evaluate(() => getSelection().toString()), phrase);
-  await p.getByRole('button', { name: 'Highlight', exact: true }).click();
+  assert.equal(await p.evaluate(() => getSelection().toString()), selection);
+  await p.getByRole('button', { name: command, exact: true }).click();
 }
-async function run(engine) {
+async function visit(engine, stage, now, action) {
   const writer = engine === chromium;
   const server = spawn(
     'python3',
     ['experiments/highlight/server.py', process.argv[2], file, '--port', port],
-    { stdio: ['ignore', 'pipe', fs.openSync(dir + '/' + engine.name() + '.log', 'w')] }
+    { stdio: ['ignore', 'pipe', fs.openSync(dir + '/' + stage + '.log', 'w')] }
   );
   let browser;
   try {
@@ -60,19 +63,42 @@ async function run(engine) {
     browser = await engine.launch(
       writer ? { executablePath: process.env.CHROMIUM || '/usr/bin/chromium' } : {}
     );
-    const p = await browser.newPage({ viewport: { width: 1440, height: 940 } });
+    const p = await browser.newPage({ viewport: { width: 1440, height: 940 }, timezoneId: 'UTC' });
     p.setDefaultTimeout(12000);
     p.on('pageerror', (e) => console.log(e.message.slice(0, 150)));
-    if (!writer) await p.route('**/chapter', (route) => route.abort());
+    await p.clock.setFixedTime(new Date(now));
+    if (stage !== 'chromium') await p.route('**/chapter', (route) => route.abort());
+    const loaded = p.waitForResponse(url + '/workspace');
     await p.goto(url + '/en/demo/', { waitUntil: 'domcontentloaded' });
     const editor = p.locator('.cm-content:visible').first();
+    const response = await loaded;
+    await editor.waitFor();
+    await action(p, editor, stage === 'chromium' ? null : (await response.json()).state);
+    await p
+      .locator('output')
+      .filter({ hasText: /SQLite · (saved|loaded)/ })
+      .waitFor();
+    assert.equal(await p.evaluate(() => localStorage.getItem('foliole-workspace-v1')), null);
+  } finally {
+    await browser?.close();
+    if (server.exitCode === null && server.signalCode === null) {
+      const stopped = once(server, 'exit');
+      server.kill();
+      await stopped;
+    }
+  }
+}
+const cycle = require('./cycle.cjs');
+async function run(engine) {
+  const writer = engine === chromium;
+  await visit(engine, engine.name(), '2026-03-01T12:00:00Z', async (p, editor) => {
     await editor.getByText(phrase, { exact: false }).first().waitFor();
     await p.waitForTimeout(900);
-    assert.equal(await p.evaluate(() => localStorage.getItem('foliole-workspace-v1')), null);
+
     if (writer) {
       assert.equal(inspect().length, 0);
       await p.screenshot({ path: dir + '/before.png' });
-      await highlight(p, editor);
+      await select(p, editor, phrase, 'Highlight');
     }
     const mark = editor.getByText(phrase, { exact: true }).first();
     await mark.waitFor();
@@ -101,15 +127,9 @@ async function run(engine) {
         phrase
       );
       await p.screenshot({ path: dir + '/excerpt.png' });
+      await cycle.create(p, editor, select, dir, readState, inspect()[0]);
     }
-  } finally {
-    await browser?.close();
-    if (server.exitCode === null && server.signalCode === null) {
-      const stopped = once(server, 'exit');
-      server.kill();
-      await stopped;
-    }
-  }
+  });
 }
 (async () => {
   await run(chromium);
@@ -117,6 +137,7 @@ async function run(engine) {
   console.log('Persisted', a.id, a.content);
   await run(firefox);
   assert.equal(inspect()[0].id, a.id);
+  await cycle.verify({ visit, readState, dir, chromium, firefox }, a);
   console.log('PASS', a.id);
 })().catch((e) => {
   console.error(e);
