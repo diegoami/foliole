@@ -172,6 +172,10 @@ export function extractWebPageArticle(
 }
 
 function detectArticle(document: Document, url: string, pageTitle: string, pageText: string): WebPageArticleResult {
+  if (document.querySelector('#mdbook-body-container main')) {
+    document.getElementById('mdbook-help-container')?.remove();
+    document.querySelectorAll('nav.nav-wrapper, nav.nav-wide-wrapper').forEach(nav => nav.remove());
+  }
   const footerText = readPageFooterText(document);
   const article = new Readability(document, { keepClasses: false }).parse();
   if (!article?.content) return { kind: missingArticleKind(url, pageTitle, pageText) };
