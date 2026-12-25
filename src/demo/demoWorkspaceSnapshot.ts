@@ -148,6 +148,10 @@ function resolveDemoRelativeTime(now: Date, dayOffset: number) {
 }
 
 export async function installDemoWorkspaceSnapshot(pathname = window.location.pathname) {
+  if (import.meta.env.VITE_SQLITE_EXPERIMENT === '1') {
+    const { installExperiment } = await import('./sqliteExperiment');
+    return installExperiment(createDemoWorkspaceSnapshot(pathname));
+  }
   const isFirstVisit = window.localStorage.getItem(WORKSPACE_STORAGE_KEY) === null;
   installBrowserWorkspace(useWorkspaceStore, window.localStorage, createDemoWorkspaceSnapshot(pathname), state => repairDemoWorkspaceState(state, pathname));
   window.localStorage.setItem(DEMO_SNAPSHOT_VERSION, DEMO_CAPTURED_VERSION);
